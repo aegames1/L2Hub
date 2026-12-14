@@ -995,7 +995,7 @@ class Brain:
             "Журнал: что он решал и что из этого вышло (опыт — в % уровня, адена — чистая разница с тратами на сосы, покупки и телепорт):",
             *lines,
             "Перепиши выводы целиком: 2–5 коротких правил на будущее от первого лица, каждое — с местом или уровнем и причиной из журнала. "
-            ("Examples: Wasteland at 32 is dangerous, Cruma is better; visit town less often, it costs 15 minutes and 30k. "
+            + ("Examples: Wasteland at 32 is dangerous, Cruma is better; visit town less often, it costs 15 minutes and 30k. "
              if self.english() else "Например: «Wasteland на 32-м — стрелки кладут, лучше Cruma», «в город ходить реже: поход съедает 15 минут и 30к». ")
             + "Только то, что видно из журнала и прежних выводов, ничего не выдумывай; устаревшее (другой уровень, места не по уровню) выкидывай. "
             f"{self.output_language()}, правила через «; », без кавычек и вступлений, не длиннее {LESSONS_MAX} символов.",
