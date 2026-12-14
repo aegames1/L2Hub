@@ -54,7 +54,7 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import catalog, knowledge, paths, worldtalk
+from . import catalog, i18n, knowledge, paths, worldtalk
 
 BRAIN_DIR = paths.DATA / "brain"
 KEY_FILE = BRAIN_DIR / "deepseek.key"
@@ -891,7 +891,7 @@ class Brain:
             *lines,
             f"Перепиши заметку целиком с учётом новых реплик: что {fpc} знает и помнит о {player} — кто он, что между ними было "
             f"(драки, пати, просьбы, обещания, шутки), как {fpc} к нему относится. Только то, что есть в прежней заметке и в репликах, ничего не выдумывай. "
-            f"От третьего лица, по-русски, без кавычек и без вступлений, не длиннее {SUMMARY_MAX} символов: "
+            f"От третьего лица, {self.output_language()}, без кавычек и без вступлений, не длиннее {SUMMARY_MAX} символов: "
             "старое и неважное ужимай, обиды, обещания и долги сохраняй.",
         ] if x)
 
@@ -918,7 +918,7 @@ class Brain:
                 raise RateLimited("слишком много запросов в минуту")
             started = time.monotonic()
             raw = self.call_llm([{"role": "system", "content": self.summary_prompt(fpc, player, old, stale)},
-                                 {"role": "user", "content": "Новая заметка:"}], max_tokens=SUMMARY_TOKENS, temperature=0.3)
+                                 {"role": "user", "content": "New note:" if self.english() else "Новая заметка:"}], max_tokens=SUMMARY_TOKENS, temperature=0.3)
             text = " ".join(raw.split()).strip().strip('"«»“”').strip()[:SUMMARY_MAX]
             if not text:
                 raise RuntimeError("модель вернула пустую заметку")
@@ -995,9 +995,10 @@ class Brain:
             "Журнал: что он решал и что из этого вышло (опыт — в % уровня, адена — чистая разница с тратами на сосы, покупки и телепорт):",
             *lines,
             "Перепиши выводы целиком: 2–5 коротких правил на будущее от первого лица, каждое — с местом или уровнем и причиной из журнала. "
-            "Например: «Wasteland на 32-м — стрелки кладут, лучше Cruma», «в город ходить реже: поход съедает 15 минут и 30к». "
-            "Только то, что видно из журнала и прежних выводов, ничего не выдумывай; устаревшее (другой уровень, места не по уровню) выкидывай. "
-            f"По-русски, правила через «; », без кавычек и вступлений, не длиннее {LESSONS_MAX} символов.",
+            ("Examples: Wasteland at 32 is dangerous, Cruma is better; visit town less often, it costs 15 minutes and 30k. "
+             if self.english() else "Например: «Wasteland на 32-м — стрелки кладут, лучше Cruma», «в город ходить реже: поход съедает 15 минут и 30к». ")
+            + "Только то, что видно из журнала и прежних выводов, ничего не выдумывай; устаревшее (другой уровень, места не по уровню) выкидывай. "
+            f"{self.output_language()}, правила через «; », без кавычек и вступлений, не длиннее {LESSONS_MAX} символов.",
         ] if x)
 
     def maybe_lessons(self, fpc: str, level: int) -> None:
@@ -1031,7 +1032,7 @@ class Brain:
                 raise RateLimited("слишком много запросов в минуту")
             started = time.monotonic()
             raw = self.call_llm([{"role": "system", "content": self.lessons_prompt(fpc, level, old, rows)},
-                                 {"role": "user", "content": "Новые выводы:"}], max_tokens=LESSONS_TOKENS, temperature=0.3)
+                                 {"role": "user", "content": "New lessons:" if self.english() else "Новые выводы:"}], max_tokens=LESSONS_TOKENS, temperature=0.3)
             text = " ".join(raw.split()).strip().strip('"«»“”').strip()[:LESSONS_MAX]
             if not text:
                 raise RuntimeError("модель вернула пустые выводы")
@@ -1055,9 +1056,16 @@ class Brain:
         """Байты манеры от ника: hash() от запуска к запуску разный, md5 — нет."""
         return hashlib.md5(fpc.lower().encode("utf-8")).digest()
 
+    def english(self) -> bool:
+        """Язык реплик и свободного текста — по языку интерфейса, как у текстов ядра."""
+        return i18n.lang() == "en"
+
+    def output_language(self) -> str:
+        return "in English" if self.english() else "по-русски"
+
     def translit_nick(self, fpc: str) -> bool:
         """Этот ник пишет транслитом. Живая речь выключена — нет; при alphabet = translit латиницей пишут все, отдельной манеры не нужно."""
-        return self.settings["voice"]["live"] and self.cfg["alphabet"] != "translit" and self.voice_mask(fpc)[3] * 100 // 256 < VOICE_TRANSLIT_SHARE
+        return not self.english() and self.settings["voice"]["live"] and self.cfg["alphabet"] != "translit" and self.voice_mask(fpc)[3] * 100 // 256 < VOICE_TRANSLIT_SHARE
 
     def voice(self, fpc: str) -> str:
         """Как этот ник пишет в чат (VOICE_*); живая речь выключена — пусто."""
@@ -1065,6 +1073,15 @@ class Brain:
         if not v["live"]:
             return ""
         mask = self.voice_mask(fpc)
+        if self.english():
+            styles = ("lowercase, little punctuation", "lowercase, often short fragments",
+                      "hurried typing with occasional typos", "mostly correct, no final period",
+                      "very brief, use gaming abbreviations")
+            swears = ("never swear", "occasionally swear when frustrated", "swear casually, without malice")
+            swear = swears[mask[1] % len(swears)] if v["swear"] else swears[0]
+            return (f"Chat style: {styles[mask[0] % len(styles)]}; {swear}. "
+                    "Write like an ordinary player at a computer, not a fantasy role or assistant. "
+                    "Use short natural English chat, no roleplay actions, no threats outside the game.")
         swear = VOICE_SWEAR[mask[1] % len(VOICE_SWEAR)] if v["swear"] else VOICE_SWEAR[0]
         typing = VOICE_TYPING[mask[0] % len(VOICE_TYPING)]
         if self.translit_nick(fpc):
@@ -1153,8 +1170,9 @@ class Brain:
             f"С тобой говорит {pl}. Он {channel}. {met}",
             slang_words(req),
             "Правила. Отвечай как в игровом чате: одна короткая фраза, до 100 символов, без кавычек и без своего имени в начале. "
-            "Пиши на языке собеседника; по-русски — разговорно, можно игровой сленг (го, пт, фарм, дроп, сс, бсс, рб, лвл, ап, кх, пк). "
-            + ("" if self.translit_nick(fpc) else ALPHABET_RULES[self.cfg["alphabet"]]) +
+            + ("Write in English, using natural MMO terminology. " if self.english() else
+               "Пиши на языке собеседника; по-русски — разговорно, можно игровой сленг (го, пт, фарм, дроп, сс, бсс, рб, лвл, ап, кх, пк). "
+               + ("" if self.translit_nick(fpc) else ALPHABET_RULES[self.cfg["alphabet"]])) +
             "Без эмодзи, допустимы :) :D xD. Никогда не говори, что ты ИИ, бот, модель или NPC; на такие вопросы отшучивайся как игрок. "
             + (f"Твоя лавка настоящая: щёлкнут по ней и {shop} по ценам в окне, словами цену не меняешь. В пати не вступаешь, вещи не передаёшь и ни к кому не приходишь — "
              "отмазывайся по-игровому (лавку не брошу, занят). " if shop else
@@ -1305,9 +1323,10 @@ class Brain:
             lines.append(self.knowledge.text(int(ph.get("level") or 0), ph.get("class", ""), [knowledge.spot_from_state(ph.get("state", ""))], chat=True))
         lines.append(
             "Правила. Отвечай как в игровом чате: одна короткая фраза, до 100 символов, без кавычек и без своего имени в начале. "
-            "Пиши на языке собеседника; по-русски — разговорно, можно игровой сленг (го, пт, фарм, дроп, сс, бсс, рб, лвл, ап, кх, хил, баф, рес), "
-            "но твой характер и манера речи из описания выше — главнее: говори как этот персонаж. "
-            + ("" if self.translit_nick(fpc) else ALPHABET_RULES[self.cfg["alphabet"]]) +
+            + ("Write in English, using natural MMO terminology and your own personality. " if self.english() else
+               "Пиши на языке собеседника; по-русски — разговорно, можно игровой сленг (го, пт, фарм, дроп, сс, бсс, рб, лвл, ап, кх, хил, баф, рес), "
+               "но твой характер и манера речи из описания выше — главнее: говори как этот персонаж. "
+               + ("" if self.translit_nick(fpc) else ALPHABET_RULES[self.cfg["alphabet"]])) +
             "Без эмодзи, допустимы :) :D xD. Никогда не говори, что ты ИИ, бот, модель или NPC; на такие вопросы отшучивайся как игрок. "
             + ("Ты сейчас в пати с ним и качаешься вместе: опыт и лут делятся по правилам пати. "
                + ("Продаёшь только то, что в твоей лавке, остальное не продаёшь и вещи не передаёшь — " if trade else goods)
@@ -1560,7 +1579,7 @@ class Brain:
             known = [h.get("spot", "")] + [re.sub(r" \(мобы.*$", "", o.get("note", "")) for o in req.get("options", []) if o.get("tag") in ("SPOT_UP", "SPOT_DOWN")]
             lines.append(self.knowledge.text(int(h.get("level") or 0), h.get("class", ""), known + list(spots), h.get("mage")))
         lines.append("Реши, что делаешь дальше. Можно только одно из этого:\n" + "\n".join(options))
-        alphabet = "по-русски латиницей (транслитом)" if self.cfg["alphabet"] == "translit" else "по-русски"
+        alphabet = "in English" if self.english() else "по-русски латиницей (транслитом)" if self.cfg["alphabet"] == "translit" else "по-русски"
         # Ядро говорит, платит ли охотник за телепорт сейчас (HunterTeleportFee, MaxFreeTeleportLevel); старое ядро — без ключа.
         free = h.get("teleportFree")
         teleport = "телепорт с 40 уровня платный" if free is None else "телепорт тебе пока даром" if free else "телепорт платный"
@@ -1580,8 +1599,9 @@ class Brain:
                 if not (req.get("goal") or "").strip() else
                 "Решение должно вести к твоей цели. Цель достигнута или стала глупой — поставь новую сразу после тега: "
                 "[[ТЕГ]] [[GOAL цель]] мысль (или сними её: [[GOAL -]]); цель в порядке — [[GOAL]] не пиши. ")
-               + f"Цель — внутри скобок тега, на ближайший час-день, конкретная, до {GOAL_LEN} символов {alphabet}: «до 40-го и сет C», "
-               "«коплю на профу», «найти пати с хилером». Например: [[HUNT]] [[GOAL до 36-го и сет C]] ещё покачаюсь тут. " if goals else "")
+               + f"Цель — внутри скобок тега, на ближайший час-день, конкретная, до {GOAL_LEN} символов {alphabet}: "
+               + ("reach 40 and get C gear, save for class transfer, find a party with a healer. Example: [[HUNT]] [[GOAL Reach 36 and get C gear]] I'll keep leveling here. "
+                  if self.english() else "«до 40-го и сет C», «коплю на профу», «найти пати с хилером». Например: [[HUNT]] [[GOAL до 36-го и сет C]] ещё покачаюсь тут. ") if goals else "")
             + "Никогда не говори, что ты ИИ, бот или модель.")
         return "\n".join(x for x in lines if x)
 
@@ -1656,6 +1676,13 @@ class Brain:
         в дневной лимит расширенного режима. Любой сбой запроса — ModelDown, он же lastError и llmOk = False до следующего удачного."""
         if self.echo:
             return "эхо: " + msgs[-1]["content"]
+        if self.english():
+            # Сохраняем протокол и имена из choices, меняем только язык свободного текста.
+            rule = ("OUTPUT LANGUAGE: English only, even when the input, event, history or persona is Russian. "
+                    "Do not use Russian slang or transliterated Russian. Keep character, facts and requested format. "
+                    "Preserve exact action tags, supplied names and the silence marker <молчу> when required. "
+                    "Write free-text dialogue, thoughts, goals, notes and lessons in English.")
+            msgs = [dict(m, content=m["content"] + "\n" + rule) if m["role"] == "system" else m for m in msgs]
         try:
             text = self._request_llm(msgs, max_tokens, temperature, think, ext)
         except Exception as e:
@@ -1751,7 +1778,7 @@ class Brain:
         text = re.sub(rf"^\s*{re.escape(fpc)}\s*[:：-]\s*", "", text, flags=re.IGNORECASE)
         text = " ".join(re.sub(r"(?:^|(?<=\s))\*[^*\s][^*]{0,78}\*(?=\s|$)", "", text).split())  # ролевые действия: модель пишет их и вопреки промпту
         text = text.strip().strip('"«»“”').strip()
-        if not text or "<молчу>" in text.lower():
+        if not text or "<молчу>" in text.lower() or "<silent>" in text.lower():
             return ""
         return text[:MAX_REPLY]
 
@@ -1798,7 +1825,7 @@ class Brain:
                 self.stats["extended"] += 1
             # С целью и именем спота, вещи или человека ответ длиннее: 120 токенов по умолчанию на него впритык.
             raw = self.call_llm([{"role": "system", "content": self.strategy_prompt(req, ext=think, named=named)},
-                                 {"role": "user", "content": "Что делаешь дальше?"}],
+                                 {"role": "user", "content": "What do you do next?" if self.english() else "Что делаешь дальше?"}],
                                 max_tokens=EXT_MAX_TOKENS if think else max(self.cfg["maxTokens"], 200) if goals or named else None, think=think)
         try:
             tag, arg, goal, thought = parse_strategy(raw, fpc, options, afk, named, goals)
@@ -1807,7 +1834,7 @@ class Brain:
             asked = {x.group(1) for x in STRATEGY_RE.finditer(" ".join(raw.split()))} & set(named)
             offered = "; ".join(f"{t} на выбор: {', '.join(named[t])}" for t in sorted(asked))
             raise RuntimeError(f"стратег {fpc}: {e}{f' [{test}]' if test else ''}{f'; {offered}' if offered else ''}") from e
-        if self.cfg["alphabet"] == "translit":
+        if not self.english() and self.cfg["alphabet"] == "translit":
             thought, goal = translit(thought), translit(goal)
         # Имя спота, вещи или человека — как в списке, без транслита: по нему ядро их ищет.
         reply = f"[[{tag}{f' {arg}' if arg else ''}]]{f' [[GOAL {goal}]]' if goal else ''} {thought}".strip()
@@ -1832,7 +1859,7 @@ class Brain:
         p = self.personas.get(fpc, {})
         who = ", ".join(x for x in (p.get("race"), _readable(p.get("class", "")), f"{req.get('level') or p.get('level', '')} уровень") if x)
         where = ", ".join(x for x in (req.get("where"), req.get("town")) if x)
-        lang = "по-английски" if req.get("lang") == "en" else "по-русски латиницей (транслитом)" if self.cfg["alphabet"] == "translit" or self.translit_nick(fpc) else "по-русски"
+        lang = "по-английски" if self.english() or req.get("lang") == "en" else "по-русски латиницей (транслитом)" if self.cfg["alphabet"] == "translit" or self.translit_nick(fpc) else "по-русски"
         return "\n".join(x for x in [
             f"Ты — {fpc}, игрок в Lineage II (хроника {self.chronicle_name}). Ты обычный игрок, а не бот.",
             f"{who}. Сейчас ты в городе{f': {where}' if where else ''}.",
@@ -1856,9 +1883,9 @@ class Brain:
         if not self._rate_ok():
             raise RateLimited("слишком много запросов в минуту")
         started = time.monotonic()
-        raw = self.call_llm([{"role": "system", "content": self.town_prompt(req)}, {"role": "user", "content": "Что скажешь?"}])
+        raw = self.call_llm([{"role": "system", "content": self.town_prompt(req)}, {"role": "user", "content": "What do you say?" if self.english() else "Что скажешь?"}])
         reply = self.clean(TAG_RE.sub(" ", raw), fpc)[:TOWN_REPLY]
-        if reply and self.cfg["alphabet"] == "translit" and req.get("lang") != "en":
+        if reply and not self.english() and self.cfg["alphabet"] == "translit" and req.get("lang") != "en":
             reply = translit(reply)
         self.stats["replies" if reply else "silent"] += 1
         if reply:
@@ -1921,7 +1948,9 @@ class Brain:
         body = _readable(r.get("class", ""))
         new_body = body and body.lower() != p.get("class", "").lower()
         who = ", ".join(x for x in (p.get("race"), body or p.get("class"), f"{r.get('level') or 76} уровень") if x)
-        if event == "whisper" or not req.get("lang"):
+        if self.english():
+            lang = "in English"
+        elif event == "whisper" or not req.get("lang"):
             lang = "на языке собеседника; по-русски — " + ("латиницей (транслитом)" if self.cfg["alphabet"] == "translit" else "кириллицей")
         else:
             lang = "по-английски" if req["lang"] == "en" else "по-русски латиницей (транслитом)" if self.cfg["alphabet"] == "translit" else "по-русски"
@@ -1972,7 +2001,7 @@ class Brain:
                     self._remember(fpc, name, "event", event, REAPER_EVENTS[event][1].format(**forms))
             raw = self.call_llm(msgs)
             reply = self.clean(TAG_RE.sub(" ", raw), fpc)[:REAPER_REPLY]
-            if reply and self.cfg["alphabet"] == "translit" and req.get("lang") != "en":
+            if reply and not self.english() and self.cfg["alphabet"] == "translit" and req.get("lang") != "en":
                 reply = translit(reply)
             if reply:
                 if not probe:
@@ -2020,7 +2049,7 @@ class Brain:
                 price = max(lo, min(hi, price))
             raw = PRICE_RE.sub(" ", raw)
             reply = self.clean(TAG_RE.sub(" ", raw), fpc)
-            if self.cfg["alphabet"] == "translit":
+            if not self.english() and self.cfg["alphabet"] == "translit":
                 reply = translit(reply)
             event = req.get("channel") in ("event", "initiative", "banter")
             probe = self._probe(req)
