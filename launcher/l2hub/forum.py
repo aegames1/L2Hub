@@ -51,7 +51,7 @@ def _save(chronicle_id: str, data: dict) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
-def _who(b: brain.Brain, fpc: str) -> str:
+def _who(b: brain.Brain, fpc: str, lang: str = 'ru') -> str:
     """Строка о нике для запроса: кто он и как пишет."""
     p, row = b.personas.get(fpc, {}), b.talk._row(fpc)
     head = ", ".join(str(x) for x in (p.get("race"), p.get("class"), f"{row['level']} уровень" if row.get("level") else None, f"клан {row['clan']}" if row.get("clan") else None) if x)
@@ -61,7 +61,9 @@ def _who(b: brain.Brain, fpc: str) -> str:
     if p.get("style"):
         parts.append(f"Манера: {p['style']}.")
     voice = b.settings["voice"]
-    if voice["live"]:
+    if voice["live"] and lang == "en":
+        parts.append("Write in English. " + b.voice(fpc))
+    elif voice["live"]:
         mask = b.voice_mask(fpc)
         typing = brain.VOICE_TRANSLIT if b.translit_nick(fpc) else brain.VOICE_TYPING[mask[0] % len(brain.VOICE_TYPING)]
         swear = brain.VOICE_SWEAR[mask[1] % len(brain.VOICE_SWEAR)] if voice["swear"] else brain.VOICE_SWEAR[0]
@@ -96,10 +98,10 @@ def _prompt(b: brain.Brain, people: list[str], lang: str) -> str:
         f"Ты пишешь ветку форума старого сервера Lineage II ({b.chronicle_name}). На форуме сидят обычные игроки этого сервера и пишут как люди в интернете: "
         "с подколами, спорами, ошибками, не по теме. Никто не пишет как помощник или журналист. Пост — одно-три коротких предложения.",
         "Кто пишет, только эти ники, каждый в своей манере:",
-        *[_who(b, n) for n in people],
+        *[_who(b, n, lang) for n in people],
         top,
         "Про цифры, вещи и имена пиши только то, что есть в этом запросе. Без угроз вне игры и без оскорблений нации, веры и пола. Никто не говорит, что он ИИ, бот или персонаж. Без эмодзи.",
-        "Все пишут по-английски." if lang == "en" else "",
+        "All titles and posts must be in English, even if the source event or previous posts are Russian. No Russian slang or transliteration. Respond to specific details in the thread; do not invent unrelated events. Use the exact supplied nicknames and the requested line format." if lang == "en" else "",
     ] if x)
 
 
